@@ -8,8 +8,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- `--input-device` option: a comma-separated list of input devices tried in
-  order. Defaults to `pipewire,pulse,default`.
 
 ### Changed
 
@@ -18,13 +16,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 ### Fixed
+
+### Security
+
+## [0.4.0] - 2026-12-07
+
+### Added
+- `--input-device` option: a comma-separated list of input devices tried in
+  order. Defaults to `pipewire,pulse,default`.
+
+### Changed
+- HTTPS uses rustls with bundled root certificates instead of the system
+  OpenSSL, so building no longer needs OpenSSL and CAs added only to the
+  system trust store are no longer trusted.
+
+### Fixed
 - Recording no longer fails with "The requested device is no longer
   available" when another app (e.g. a browser video call) is using the
   microphone. rpdictation now records through PipeWire or PulseAudio
   before falling back to the ALSA default, which can be the raw sound card
   held exclusively by PipeWire.
+- Audio sent to the Google provider is now a valid FLAC stream. Previously
+  the last frame was padded, so the file held more samples than its header
+  declared.
 
 ### Security
+- Updated h2, rustls, rustls-webpki, serde_json, url, anyhow and tokio to
+  address RUSTSEC-2026-0258, -0285, -0346, -0348, -0349, -0382, -0649,
+  -0650, -0592, -0190 and -0386.
+- Replaced flacenc, whose heapless 0.8 dependency carries nine unsoundness
+  advisories (RUSTSEC-2026-0574 to -0582), with flac-codec, and moved nix
+  to 0.32 to drop the unmaintained pin-utils.
 
 ## [0.3.0] - 2026-05-12
 
