@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::StreamTrait;
 use nix::sys::signal::{kill, Signal};
 use nix::unistd::Pid;
 use std::env;
@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 mod audio;
 mod focus;
+mod input_device;
 mod providers;
 use focus::FocusProvider;
 use providers::{
@@ -217,6 +218,13 @@ struct Args {
     /// enabled for non-English languages.
     #[arg(long)]
     paste: bool,
+
+    /// Input device(s) to record from, as a comma-separated list tried in
+    /// order; the first one that exists and opens is used. Names are ALSA
+    /// device names as listed by `arecord -L`, e.g. "pulse,default";
+    /// "default" is the ALSA default device.
+    #[arg(long, default_value = "pipewire,pulse,default")]
+    input_device: String,
 }
 
 #[derive(Subcommand, Clone)]
@@ -227,6 +235,21 @@ enum Command {
     Stop,
     /// Toggle recording (start if not running, stop if running)
     Toggle,
+}
+
+/// Split a comma-separated chain option (`--provider`, `--input-device`) into
+/// its trimmed, non-empty entries, in order. Fails if no entry is left.
+fn parse_chain(list: &str, option: &str) -> Result<Vec<String>> {
+    let chain: Vec<String> = list
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if chain.is_empty() {
+        anyhow::bail!("{} list is empty", option);
+    }
+    Ok(chain)
 }
 
 async fn main_async() -> Result<()> {
@@ -353,11 +376,8 @@ async fn main_async() -> Result<()> {
     let providers: Vec<Box<dyn TranscriptionProvider>> = match args.provider.as_deref() {
         Some(list) => {
             let mut providers: Vec<Box<dyn TranscriptionProvider>> = Vec::new();
-            for name in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                providers.push(build_provider(name)?);
-            }
-            if providers.is_empty() {
-                anyhow::bail!("--provider list is empty");
+            for name in parse_chain(list, "--provider")? {
+                providers.push(build_provider(&name)?);
             }
             let names: Vec<&str> = providers.iter().map(|p| p.name()).collect();
             eprintln!("Provider chain: {}", names.join(" -> "));
@@ -386,6 +406,9 @@ async fn main_async() -> Result<()> {
             providers
         }
     };
+
+    let device_chain = parse_chain(&args.input_device, "--input-device")?;
+    eprintln!("Input device chain: {}", device_chain.join(" -> "));
 
     // Initialize focus provider if tracking is enabled
     let focus_provider: Option<Box<dyn FocusProvider>> = if args.track_window {
@@ -421,33 +444,24 @@ async fn main_async() -> Result<()> {
         None
     };
 
-    // Initialize audio host and device
-    let host = cpal::default_host();
-    let device = host
-        .default_input_device()
-        .context("Failed to get default input device")?;
-
     // Collect raw samples in memory
     let samples: Arc<Mutex<Vec<i16>>> = Arc::new(Mutex::new(Vec::new()));
 
     // Configure input stream
     let config = cpal::StreamConfig {
         channels: CHANNELS,
-        sample_rate: cpal::SampleRate(SAMPLE_RATE),
+        sample_rate: SAMPLE_RATE,
         buffer_size: cpal::BufferSize::Default,
     };
 
     let samples_clone = Arc::clone(&samples);
-    let stream = device.build_input_stream(
-        &config,
-        move |data: &[f32], _: &_| {
+    let (device_name, stream) =
+        input_device::open_input_stream(&device_chain, config, move |data: &[f32], _: &_| {
             if let Ok(mut guard) = samples_clone.try_lock() {
                 guard.extend(data.iter().map(|&s| (s * i16::MAX as f32) as i16));
             }
-        },
-        move |err| eprintln!("An error occurred on stream: {}", err),
-        None,
-    )?;
+        })?;
+    eprintln!("Recording from input device: {}", device_name);
 
     stream.play()?;
 
@@ -931,5 +945,24 @@ fn main() {
 
     if let Err(e) = result {
         eprintln!("Error: {}", e);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_chain_splits_on_commas_and_trims() {
+        assert_eq!(
+            parse_chain(" pulse ,, default ", "--input-device").unwrap(),
+            ["pulse", "default"]
+        );
+    }
+
+    #[test]
+    fn parse_chain_rejects_empty_list_naming_the_option() {
+        let err = parse_chain(" , ", "--provider").unwrap_err();
+        assert_eq!(err.to_string(), "--provider list is empty");
     }
 }

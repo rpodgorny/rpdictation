@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `--input-device` option: a comma-separated list of input devices tried in
+  order. Defaults to `pipewire,pulse,default`.
 
 ### Changed
 
@@ -16,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 ### Fixed
+- Recording no longer fails with "The requested device is no longer
+  available" when another app (e.g. a browser video call) is using the
+  microphone. rpdictation now records through PipeWire or PulseAudio
+  before falling back to the ALSA default, which can be the raw sound card
+  held exclusively by PipeWire.
 
 ### Security
 

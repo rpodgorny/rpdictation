@@ -22,6 +22,7 @@ RPDictation is a simple, efficient speech-to-text transcription tool for Linux t
 - **Optional text insertion** directly into applications using `wtype` or `ydotool` (`--typer`)
 - **Clipboard paste mode** (`--paste`) that inserts text via `wl-copy` + Shift+Insert instead of direct typing — works around `wtype`'s broken keymap handling on Niri and `ydotool`'s diacritic stripping. Implicitly enabled for non-English languages.
 - **Optional Enter key press** after typing (`--enter`)
+- **Input device selection** (`--input-device`) that prefers PipeWire, then PulseAudio, then the ALSA default, so recording works while another app (e.g. a browser call) holds the microphone
 - **Window focus tracking** to ensure text is typed into the correct window
 - **Cost tracking** for API usage (OpenAI and Mistral providers)
 - **Clean, simple interface** with recording time display
@@ -184,6 +185,18 @@ When using `--typer`, you may switch to a different window while recording or du
 
 This captures the focused window when recording starts. Before typing, it switches focus back to that window, types the text, then restores focus to where you were. Currently supports the Niri compositor.
 
+### Input device
+
+By default rpdictation tries the `pipewire` input device, then `pulse`, then the ALSA `default` device, and records from the first one that opens. The ALSA default is often the raw sound card, which PipeWire holds exclusively while another app records, so going through the sound server lets rpdictation share the microphone.
+
+Pass a comma-separated list to override the order:
+
+```bash
+./rpdictation --input-device pulse,default
+```
+
+If none of the devices open, the error message lists the input devices that are available.
+
 ### During recording
 
 While recording, you can:
@@ -196,7 +209,7 @@ You can also use `rpdictation toggle` to start/stop recording from a single keyb
 
 ## How it works
 
-1. Records audio from your default microphone as a WAV file
+1. Records audio from the first usable input device (see `--input-device`) as a WAV file
 2. Saves the recording temporarily to `/tmp/rpdictation.wav`
 3. Submits the recording to your chosen provider (OpenAI Whisper, Mistral Voxtral, or Google Speech API) for transcription
 4. Displays the transcription result
