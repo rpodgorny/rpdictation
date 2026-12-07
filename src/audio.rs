@@ -1,6 +1,4 @@
 use anyhow::{Context, Result};
-use flacenc::component::BitRepr;
-use flacenc::error::Verify;
 
 pub fn samples_to_wav(samples: &[i16], sample_rate: u32) -> Result<Vec<u8>> {
     let spec = hound::WavSpec {
@@ -32,26 +30,40 @@ pub fn wav_to_flac(wav_data: &[u8], sample_rate: u32) -> Result<Vec<u8>> {
         .collect::<Result<Vec<_>, _>>()
         .context("Failed to read WAV samples")?;
 
-    // Encode to FLAC
-    let config = flacenc::config::Encoder::default()
-        .into_verified()
-        .map_err(|(_, e)| anyhow::anyhow!("Failed to verify FLAC encoder config: {:?}", e))?;
+    let mut flac = std::io::Cursor::new(Vec::new());
+    let mut writer = flac_codec::encode::FlacSampleWriter::new(
+        &mut flac,
+        flac_codec::encode::Options::default(),
+        sample_rate,
+        crate::BITS_PER_SAMPLE.into(),
+        1, // mono
+        Some(samples.len() as u64),
+    )
+    .context("Failed to create FLAC encoder")?;
+    writer.write(&samples).context("Failed to encode FLAC")?;
+    writer.finalize().context("Failed to finalize FLAC")?;
 
-    let source = flacenc::source::MemSource::from_samples(
-        &samples,
-        1,                               // mono
-        crate::BITS_PER_SAMPLE as usize, // bits per sample
-        sample_rate as usize,
-    );
+    Ok(flac.into_inner())
+}
 
-    let flac_stream = flacenc::encode_with_fixed_block_size(&config, source, config.block_size)
-        .map_err(|e| anyhow::anyhow!("Failed to encode FLAC: {:?}", e))?;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    // Write to bytes
-    let mut sink = flacenc::bitsink::ByteSink::new();
-    flac_stream
-        .write(&mut sink)
-        .map_err(|e| anyhow::anyhow!("Failed to write FLAC data: {:?}", e))?;
+    #[test]
+    fn wav_to_flac_round_trips_samples() {
+        let samples: Vec<i16> = (0..10_000)
+            .map(|i| ((i * 37) % 2000 - 1000) as i16)
+            .collect();
+        let wav = samples_to_wav(&samples, 16_000).unwrap();
 
-    Ok(sink.as_slice().to_vec())
+        let flac = wav_to_flac(&wav, 16_000).unwrap();
+
+        let mut reader =
+            flac_codec::decode::FlacSampleReader::new(std::io::Cursor::new(flac)).unwrap();
+        let mut decoded = Vec::new();
+        reader.read_to_end(&mut decoded).unwrap();
+        let expected: Vec<i32> = samples.iter().map(|&s| s.into()).collect();
+        assert_eq!(decoded, expected);
+    }
 }
