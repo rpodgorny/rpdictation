@@ -14,7 +14,7 @@ anyhow = "1.0"
 serde_json = "1.0"
 tokio-util = "0.7"
 clap = { version = "4.4", features = ["derive"] }
-nix = "0.26"
+nix = { version = "0.32", features = ["fs", "signal", "user"] }
 dotenvy = "0.15.7"
 async-trait = "0.1"
 flacenc = "0.4"
