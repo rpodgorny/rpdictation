@@ -16,13 +16,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 ### Fixed
+
+### Security
+
+## [0.5.0] - 2026-12-22
+
+### Changed
+- Error notifications show the underlying cause, e.g. the network error
+  behind a failed request to a transcription provider.
+
+### Fixed
 - Recording no longer hangs when the audio input never opens (e.g. PipeWire
   without WirePlumber): it gives up after 3 seconds and shows the error in a
   notification.
 - `stop` and `toggle` reach an instance that is still starting up, so pressing
   the key again stops it instead of starting another recording.
-
-### Security
 
 ## [0.4.0] - 2026-12-07
 
