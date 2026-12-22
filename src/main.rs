@@ -121,6 +121,36 @@ fn get_pid_path() -> PathBuf {
     PathBuf::from(format!("/run/user/{}/rpdictation.pid", uid))
 }
 
+/// The PID file through which `stop` and `toggle` find the recording
+/// instance. Removed again when dropped, so every way out of a recording
+/// cleans it up; only a kill leaves it behind, and `is_instance_running`
+/// ignores a PID file whose process is gone.
+struct PidFile {
+    path: PathBuf,
+}
+
+impl PidFile {
+    fn create(path: PathBuf) -> Result<Self> {
+        std::fs::write(&path, std::process::id().to_string())
+            .with_context(|| format!("Failed to write PID file {}", path.display()))?;
+        Ok(Self { path })
+    }
+}
+
+impl Drop for PidFile {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_file(&self.path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                eprintln!(
+                    "Warning: Failed to remove PID file {}: {}",
+                    self.path.display(),
+                    e
+                );
+            }
+        }
+    }
+}
+
 async fn stop_recording() -> Result<()> {
     let pid_path = get_pid_path();
 
@@ -277,6 +307,12 @@ async fn main_async() -> Result<()> {
             // Fall through to start recording
         }
     }
+
+    // Write the PID file before anything slow (provider and window detection,
+    // opening the input), so that `stop` and `toggle` reach this instance
+    // while it is still starting up. Until the SIGUSR1 handler below is
+    // installed, their signal simply terminates it.
+    let pid_file = PidFile::create(get_pid_path())?;
 
     async fn command_exists(name: &str) -> bool {
         tokio::process::Command::new("which")
@@ -488,10 +524,6 @@ async fn main_async() -> Result<()> {
     }
     nix::unistd::mkfifo(FIFO_PATH, nix::sys::stat::Mode::S_IRWXU)?;
 
-    // Write PID file
-    let pid_path = get_pid_path();
-    tokio::fs::write(&pid_path, std::process::id().to_string()).await?;
-
     let stdin_is_tty = std::io::stdin().is_terminal();
 
     println!("Recording... Stop with:");
@@ -673,7 +705,8 @@ async fn main_async() -> Result<()> {
     eprintln!("joined");
 
     tokio::fs::remove_file(FIFO_PATH).await?;
-    let _ = tokio::fs::remove_file(get_pid_path()).await;
+    // Recording is over: let a new one start while this one is transcribed.
+    drop(pid_file);
 
     drop(stream);
     send_notification("Analyzing audio...", false).await;
@@ -976,6 +1009,40 @@ mod tests {
             parse_chain(" pulse ,, default ", "--input-device").unwrap(),
             ["pulse", "default"]
         );
+    }
+
+    fn test_pid_path(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "rpdictation-test-{}-{}.pid",
+            std::process::id(),
+            name
+        ))
+    }
+
+    #[test]
+    fn pid_file_create_writes_own_pid() {
+        let path = test_pid_path("writes");
+        let _pid_file = PidFile::create(path.clone()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            std::process::id().to_string()
+        );
+    }
+
+    #[test]
+    fn pid_file_drop_removes_file() {
+        let path = test_pid_path("drop");
+        drop(PidFile::create(path.clone()).unwrap());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn pid_file_drop_tolerates_file_already_removed() {
+        let path = test_pid_path("gone");
+        let pid_file = PidFile::create(path.clone()).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        drop(pid_file);
+        assert!(!path.exists());
     }
 
     #[test]
