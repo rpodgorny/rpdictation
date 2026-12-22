@@ -964,7 +964,7 @@ async fn main_async() -> Result<()> {
             }
         }
         Err(e) => {
-            send_notification(&format!("Error: {}", e), true).await;
+            send_notification(&format!("Error: {:#}", e), true).await;
             return Err(e);
         }
     }
@@ -995,7 +995,7 @@ fn main() {
     eprintln!("main exit");
 
     if let Err(e) = result {
-        eprintln!("Error: {}", e);
+        eprintln!("Error: {:#}", e);
     }
 }
 
