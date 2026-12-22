@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 ### Fixed
+- Recording no longer hangs when the audio input never opens (e.g. PipeWire
+  without WirePlumber): it gives up after 3 seconds and shows the error in a
+  notification.
 
 ### Security
 

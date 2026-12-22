@@ -1,3 +1,6 @@
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
+
 use anyhow::{Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait};
 
@@ -50,6 +53,43 @@ where
     )
 }
 
+/// The error `open_within` gives when `open` did not finish in time.
+#[derive(Debug)]
+pub struct TimedOut(pub Duration);
+
+impl std::fmt::Display for TimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "did not open within {}s", self.0.as_secs_f32())
+    }
+}
+
+impl std::error::Error for TimedOut {}
+
+/// Run `open` on a thread of its own and give up on it after `timeout`,
+/// failing with `TimedOut`.
+///
+/// Opening an input device can block forever instead of failing: the
+/// PipeWire ALSA plugin waits in snd_pcm_prepare() for the session manager
+/// to link the stream, and with WirePlumber not running nothing ever does.
+/// An abandoned `open` keeps its thread blocked until the process exits.
+pub fn open_within<T: Send + 'static>(
+    timeout: Duration,
+    open: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("audio-open".into())
+        .spawn(move || {
+            let _ = tx.send(open());
+        })
+        .context("Failed to start the audio open thread")?;
+    match rx.recv_timeout(timeout) {
+        Ok(result) => result,
+        Err(RecvTimeoutError::Timeout) => Err(TimedOut(timeout).into()),
+        Err(RecvTimeoutError::Disconnected) => anyhow::bail!("Audio open thread panicked"),
+    }
+}
+
 /// Find the input device called `name`.
 fn find_input_device(host: &cpal::Host, name: &str) -> Result<Option<cpal::Device>> {
     Ok(input_devices(host)?.find(|d| device_name(d).is_some_and(|n| n == name)))
@@ -69,4 +109,37 @@ fn input_devices(host: &cpal::Host) -> Result<impl Iterator<Item = cpal::Device>
 /// lists it.
 fn device_name(device: &cpal::Device) -> Option<String> {
     device.id().ok().map(|id| id.id().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_within_returns_what_open_returns() {
+        let value = open_within(Duration::from_secs(5), || Ok(42)).unwrap();
+        assert_eq!(value, 42);
+    }
+
+    #[test]
+    fn open_within_passes_open_error_through() {
+        let err = open_within(Duration::from_secs(5), || -> Result<()> {
+            anyhow::bail!("no device")
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), "no device");
+    }
+
+    #[test]
+    fn open_within_gives_up_on_open_that_blocks() {
+        // The sender stays alive until the test ends, so `open` blocks as
+        // long as open_within waits.
+        let (_unblock, blocked) = mpsc::channel::<()>();
+        let err = open_within(Duration::from_millis(50), move || {
+            let _ = blocked.recv();
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(err.is::<TimedOut>(), "unexpected error: {err:#}");
+    }
 }

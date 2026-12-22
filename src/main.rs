@@ -26,6 +26,8 @@ const CHANNELS: u16 = 1;
 const BITS_PER_SAMPLE: u16 = 16;
 const BYTES_PER_SAMPLE: usize = (BITS_PER_SAMPLE / 8) as usize;
 const MIN_RECORDING_DURATION_SECONDS: f64 = 1.0;
+/// How long opening and starting the input stream may take before giving up.
+const AUDIO_OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 const FIFO_PATH: &str = "/tmp/rpdictation_stop";
 
@@ -455,15 +457,31 @@ async fn main_async() -> Result<()> {
     };
 
     let samples_clone = Arc::clone(&samples);
-    let (device_name, stream) =
-        input_device::open_input_stream(&device_chain, config, move |data: &[f32], _: &_| {
-            if let Ok(mut guard) = samples_clone.try_lock() {
-                guard.extend(data.iter().map(|&s| (s * i16::MAX as f32) as i16));
-            }
-        })?;
+    let opened = input_device::open_within(AUDIO_OPEN_TIMEOUT, move || {
+        let (device_name, stream) =
+            input_device::open_input_stream(&device_chain, config, move |data: &[f32], _: &_| {
+                if let Ok(mut guard) = samples_clone.try_lock() {
+                    guard.extend(data.iter().map(|&s| (s * i16::MAX as f32) as i16));
+                }
+            })?;
+        stream.play()?;
+        Ok((device_name, stream))
+    })
+    .map_err(|e| {
+        if e.is::<input_device::TimedOut>() {
+            e.context("Audio input not ready (is wireplumber running?)")
+        } else {
+            e
+        }
+    });
+    let (device_name, stream) = match opened {
+        Ok(opened) => opened,
+        Err(e) => {
+            send_notification(&format!("Error: {:#}", e), true).await;
+            return Err(e);
+        }
+    };
     eprintln!("Recording from input device: {}", device_name);
-
-    stream.play()?;
 
     if tokio::fs::metadata(FIFO_PATH).await.is_ok() {
         tokio::fs::remove_file(FIFO_PATH).await?;
