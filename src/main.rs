@@ -232,9 +232,9 @@ struct Args {
     #[arg(long)]
     google_api_key: Option<String>,
 
-    /// Language code for Google provider (e.g., en-us, cs-CZ)
-    #[arg(long, default_value = "en-us")]
-    language: String,
+    /// Language code for Google provider (e.g., en-us, cs-CZ) [default: en-us]
+    #[arg(long)]
+    language: Option<String>,
 
     /// Track window focus and restore it before typing
     #[arg(long)]
@@ -378,6 +378,8 @@ async fn main_async() -> Result<()> {
         None
     }
 
+    let language = args.language.as_deref().unwrap_or("en-us");
+
     let build_provider = |name: &str| -> Result<Box<dyn TranscriptionProvider>> {
         match name {
             "openai" => {
@@ -400,7 +402,7 @@ async fn main_async() -> Result<()> {
             }
             "google" => Ok(Box::new(GoogleProvider::new(
                 args.google_api_key.clone(),
-                args.language.clone(),
+                language.to_string(),
             ))),
             other => anyhow::bail!(
                 "Invalid provider '{}'. Valid options: openai, mistral, groq, google",
@@ -437,7 +439,7 @@ async fn main_async() -> Result<()> {
             }
             providers.push(Box::new(GoogleProvider::new(
                 args.google_api_key.clone(),
-                args.language.clone(),
+                language.to_string(),
             )));
             let names: Vec<&str> = providers.iter().map(|p| p.name()).collect();
             eprintln!("Auto-detected provider chain: {}", names.join(" -> "));
@@ -824,7 +826,7 @@ async fn main_async() -> Result<()> {
             // Non-English forces paste mode because ydotool's direct-type
             // strips diacritics at the evdev level.
             // See: https://github.com/ReimuNotMoe/ydotool/issues/249
-            let paste = args.paste || !args.language.starts_with("en");
+            let paste = args.paste || !language.starts_with("en");
 
             // Type the text (and optionally press Enter)
             match typer.as_str() {
