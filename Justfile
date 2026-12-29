@@ -1,3 +1,6 @@
+run *args:
+  cargo run --release -- {{args}}
+
 build:
   cargo build --release
 
